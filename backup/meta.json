@@ -1,0 +1,70 @@
+{
+ "0": {
+  "name": "PLUGIN",
+  "bytes": 284
+ },
+ "1": {
+  "name": "DAW",
+  "bytes": 284
+ },
+ "2": {
+  "name": "PLUGIN",
+  "bytes": 284
+ },
+ "3": {
+  "name": "USER1",
+  "bytes": 284
+ },
+ "4": {
+  "name": "USER2",
+  "bytes": 284
+ },
+ "5": {
+  "name": "USER3",
+  "bytes": 284
+ },
+ "6": {
+  "name": "USER4",
+  "bytes": 284
+ },
+ "7": {
+  "name": "USER5",
+  "bytes": 284
+ },
+ "8": {
+  "name": "USER6",
+  "bytes": 284
+ },
+ "9": {
+  "name": "USER7",
+  "bytes": 284
+ },
+ "10": {
+  "name": "USER8",
+  "bytes": 284
+ },
+ "11": {
+  "name": "USER9",
+  "bytes": 284
+ },
+ "12": {
+  "name": "USER10",
+  "bytes": 284
+ },
+ "13": {
+  "name": "USER11",
+  "bytes": 284
+ },
+ "14": {
+  "name": "USER12",
+  "bytes": 284
+ },
+ "15": {
+  "name": "USER13",
+  "bytes": 284
+ },
+ "16": {
+  "name": "NKS",
+  "bytes": 284
+ }
+}
