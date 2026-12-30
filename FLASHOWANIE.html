@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open MPK4 — flashowanie (WebHID)</title>
+<style>
+  :root{color-scheme:dark;--bg:#14161a;--card:#1e2128;--line:#343945;--txt:#e8eaf0;--mut:#9aa3b2;--acc:#ffb020;--ok:#3ecf6f;--err:#ff5d5d;--warn:#ffb020}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.55 system-ui,sans-serif}
+  main{max-width:860px;margin:0 auto;padding:24px 16px 64px}
+  h1{font-size:26px;margin:0 0 4px} h2{font-size:18px;margin:0 0 10px}
+  .sub{color:var(--mut);margin:0 0 20px}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin:0 0 16px}
+  section.danger{border-color:#6b3434} section.sim{border-color:#3a5a7a}
+  button{background:#2a2f3a;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:10px 16px;font-size:15px;cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--acc)} button:disabled{opacity:.45;cursor:not-allowed}
+  button.flash{background:#7a1f1f;border-color:#a33;font-weight:700;width:100%;padding:14px;font-size:17px}
+  input[type=text]{background:#14161a;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font-size:15px;width:130px;text-transform:uppercase}
+  input[type=file]{max-width:100%} label{display:block;margin:10px 0 4px}
+  .mut{color:var(--mut);font-size:14px} .ok{color:var(--ok)} .err{color:var(--err)} .warn{color:var(--warn)}
+  code{font-family:ui-monospace,monospace;font-size:13px;word-break:break-all}
+  ul.gates{list-style:none;padding:0;margin:10px 0} ul.gates li{padding:2px 0}
+  progress{width:100%;height:22px} #log{background:#0d0f12;border:1px solid var(--line);border-radius:8px;padding:12px;height:220px;overflow:auto;font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+  .badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<h1>Open MPK4 — flashowanie z przeglądarki</h1>
+<p class="sub">Akai MPK mini IV · bootloader HID (USB 09E8:005D, usage page 0xFFA0) przez <b>WebHID</b>.
+Działa tylko w <b>Chrome / Edge</b> (nie Firefox, nie Safari, nie iOS). Ta strona <b>nigdy nie flashuje sama</b>:
+najpierw dry-run (weryfikacja obrazu + plan, bez USB), potem połączenie i odczyt trybu urządzenia (C4),
+a zapis dopiero po Twoim wyraźnym potwierdzeniu. Odpowiednik <code>tools/mpk4_flash.py</code> — te same bramki bezpieczeństwa.</p>
+<p id="support" class="warn"></p>
+
+<section>
+  <h2>1. Plik firmware (.bin)</h2>
+  <label>Firmware: pakiet aplikacji (<code>openmpk4_app_package.bin</code>), pełny obraz 256 KiB albo obraz stock (powrót do Akai)
+    <input type="file" id="fwFile" accept=".bin,application/octet-stream"></label>
+  <label>Obraz stock Akai v1.41 (<code>MPKminiIV_v1.41_stock.bin</code>) — wymagany dla pakietu aplikacji, bo pełny obraz składa się z niego w pamięci przeglądarki; dla pełnego obrazu opcjonalny (sprawdza bajt layoutu ustawień)
+    <input type="file" id="stockFile" accept=".bin,application/octet-stream"></label>
+  <p class="mut">Obrazu stock nie ma w paczce i strona go nie pobiera (to plik Akai). Pobierz go raz narzędziem
+  <code>python3 tools/fetch_stock.py</code> (zapisze do <code>~/.openmpk4/</code>) i wskaż tutaj. Strona weryfikuje go przypiętym sha256 — inny plik zostanie odrzucony.</p>
+  <div class="row"><button id="useStockBtn" disabled>Użyj wskazanego stocka jako obrazu (powrót do firmware Akai)</button></div>
+  <div id="dryRun"></div>
+</section>
+
+<section>
+  <h2>2. Urządzenie (WebHID)</h2>
+  <p class="mut">Podłącz MPK bezpośrednio kablem USB (nie przez hub), zamknij FL Studio / screen bridge.
+  Tryb aktualizacji: odłącz USB, przytrzymaj <b>SHIFT + UNDO</b>, podłącz USB — ekran pokaże „Upgrade”.
+  Połączenie poniżej tylko pyta urządzenie o tryb (komenda C4, odczyt) — nic nie zapisuje.</p>
+  <div class="row">
+    <button id="connectBtn">Połącz z MPK mini IV…</button>
+    <button id="sysexBtn">Wejdź w tryb aktualizacji przez MIDI (SysEx)</button>
+    <span class="badge" id="devState">niepołączone</span>
+  </div>
+  <p class="mut">SysEx działa, gdy klawiatura pracuje normalnie (firmware Akai albo Open MPK4): przeglądarka poprosi o zgodę na MIDI z SysEx,
+  wyśle <code>F0 47 00 5D 74 00 00 F7</code> i klawiatura zresetuje się do bootloadera. Potem kliknij „Połącz” jeszcze raz
+  (na macOS kliknij <b>Allow</b>, jeśli system zapyta o akcesorium). Ręczne SHIFT+UNDO działa zawsze i jest pewniejsze.</p>
+</section>
+
+<section class="sim">
+  <h2>Próba bez sprzętu (symulator)</h2>
+  <p class="mut">Symulator udaje bootloader i pozwala przejść cały proces (dry-run → potwierdzenie → zapis → weryfikacja wersji)
+  <b>bez żadnego USB</b>. Nic nie trafia do prawdziwej klawiatury. Dobre na pierwszą próbę.</p>
+  <div class="row"><button id="simBtn">Włącz symulator bootloadera</button><span class="badge" id="simState">wyłączony</span></div>
+</section>
+
+<section class="danger">
+  <h2>3. Zapis (flashowanie)</h2>
+  <p>Zapis kasuje zakres <code>0x06000–0x3EFFF</code> i programuje obraz pakiet po pakiecie.
+  Pakiet z bajtami „app-valid” idzie <b>ostatni</b> — jeśli zapis przerwiesz wcześniej, klawiatura zostaje w trybie
+  aktualizacji i możesz flashować od nowa (recovery poniżej). Nie odłączaj USB podczas zapisu.</p>
+  <label><input type="checkbox" id="ackBox"> Rozumiem: to zapisuje pamięć flash mojej klawiatury, na moją odpowiedzialność, a dry-run powyżej pokazał właściwy plik i wersję.</label>
+  <div class="row"><span>Wpisz <b>TAK</b>, aby odblokować zapis:</span><input type="text" id="ackText" autocomplete="off" placeholder="TAK"></div>
+  <button class="flash" id="flashBtn" disabled>FLASHUJ</button>
+  <div class="row"><button id="abortBtn" disabled>Przerwij zapis (bezpieczne przed ostatnim pakietem)</button></div>
+  <progress id="prog" value="0" max="100"></progress>
+  <p class="mut" id="progLabel">—</p>
+</section>
+
+<section>
+  <h2>Log</h2>
+  <div id="log"></div>
+</section>
+
+<section>
+  <h2>Recovery i powrót do stock</h2>
+  <ul>
+    <li><b>Klawiatura nie wstaje / zapis przerwany:</b> odłącz USB, przytrzymaj <b>SHIFT + UNDO</b>, podłącz USB (ekran „Upgrade”),
+    połącz się na tej stronie i wgraj obraz jeszcze raz. Bootloadera Akai zapis nie rusza (zakres 0x0000–0x5FFF jest poza zapisem).</li>
+    <li><b>Powrót do firmware Akai:</b> wskaż obraz stock w polu „Obraz stock”, kliknij „Użyj wskazanego stocka jako obrazu”,
+    przejdź dry-run i flashuj tak samo. To ten sam interfejs HID i ta sama procedura — odpowiednik
+    <code>mpk4_flash.py flash stock --write</code>.</li>
+    <li><b>Ustawienia:</b> strona ustawień urządzenia jest zachowywana, gdy bajt layoutu obrazu zgadza się z urządzeniem
+    (obrazy składane tutaj ze stocka mają ten sam bajt; przy pełnym obrazie bez wskazanego stocka strona tego nie zweryfikuje i ostrzeże).</li>
+    <li><b>Programy/wzorce</b> w zakresie kasowanym wracają z obrazu; kopia zapasowa programów (<code>mpk4_backup.py</code>) działa tylko na firmware Akai.</li>
+  </ul>
+</section>
+<p class="mut">Ograniczenia: tylko Chrome/Edge z WebHID (Windows/macOS/Linux; na Linuxie może być potrzebna reguła udev dla 09E8:005D).
+Brak odczytu zwrotnego flasha w protokole — weryfikacja po zapisie to odpowiedź C4 z wersją, tak jak w <code>mpk4_flash.py</code>.
+Jeśli cokolwiek wygląda źle, użyj sprawdzonej drogi: <code>python3 tools/mpk4_flash.py flash &lt;plik&gt;</code> (dry-run), potem z <code>--write</code>.</p>
+</main>
+<script id="core">
+'use strict';
+/* ===== Rdzeń: port 1:1 z tools/mpk4_layout.py + tools/mkimage.py (build) + sekwencja z tools/mpk4_flash.py ===== */
+const L = {
+  BASE:0x08000000, IMG_SIZE:0x40000, PKT:16, SECTOR:0x800,
+  BOOT:[0x0000,0x6000], STAGE:[0x6000,0xC000], APP:0xC000,
+  ERASE:[0x6000,0x3F000], PROTECTED:[0x3F000,0x3F800], LAST_PAGE:0x3F800, TAIL_PKT:0x3FFF0,
+  APP_VALID:[0x38FFE,0x38FFF], LAYOUT_BYTE:0x3FFF5, VIDPID:0x3FFF0, VERSION:[0x3FFF6,0x3FFF7],
+  CHECKSUM:0x3FFFE, VID:0x09E8, PID:0x005D, SRAM:[0x20000000,0x20018000],
+  KNOWN_STOCK_BOOT:{'709d90ac544a9f5c4f1aced836b363d7d292be2582f54c37e75dc5aa6f8e64d0':'v1.41',
+                    '92a9955a46aa72c9570edb3b607d6f23ed1e2857b2c2b129e0b389b216a360c7':'v1.27'},
+  KNOWN_STOCK_IMAGE:{'d196bc38d1f55b53c6ecc49c2401db0f94fc682b3317aa4f0af501c9c9db4c19':'v1.41'},
+  PKG_MAGIC:[0x4F,0x50,0x45,0x4E,0x4D,0x50,0x4B,0x34,0x41,0x50,0x50,0x00], PKG_FORMAT:1, PKG_FOOTER:60,
+  SYSEX_ENTER_UPDATE:[0xF0,0x47,0x00,0x5D,0x74,0x00,0x00,0xF7],
+  PRODUCT_NAMES:['MPK mini IV','OPEN MPK4'],
+};
+const hex=(n,w)=>n.toString(16).toUpperCase().padStart(w||2,'0');
+const verStr=b=>hex(b[0])+'.'+hex(b[1]);
+function sum16(b){let s=0;for(let i=0;i<b.length;i++)s=(s+b[i])&0xFFFF;return s;}
+/* SHA-256 (czysty JS: działa też z file:// i bez secure-context; zweryfikowany wektorami i względem Pythona) */
+function sha256hex(bytes){
+  const K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  let h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const len=bytes.length, total=((len+9+63)>>6)<<6, m=new Uint8Array(total);
+  m.set(bytes); m[len]=0x80;
+  const dv=new DataView(m.buffer); dv.setUint32(total-4,(len<<3)>>>0); dv.setUint32(total-8,Math.floor(len/0x20000000));
+  const w=new Uint32Array(64), rr=(x,n)=>(x>>>n)|(x<<(32-n));
+  for(let o=0;o<total;o+=64){
+    for(let i=0;i<16;i++)w[i]=dv.getUint32(o+i*4);
+    for(let i=16;i<64;i++){const s0=rr(w[i-15],7)^rr(w[i-15],18)^(w[i-15]>>>3),s1=rr(w[i-2],17)^rr(w[i-2],19)^(w[i-2]>>>10);
+      w[i]=(w[i-16]+s0+w[i-7]+s1)>>>0;}
+    let[a,b,c,d,e,f,g,hh]=h;
+    for(let i=0;i<64;i++){const S1=rr(e,6)^rr(e,11)^rr(e,25),ch=(e&f)^(~e&g),t1=(hh+S1+ch+K[i]+w[i])>>>0,
+      S0=rr(a,2)^rr(a,13)^rr(a,22),mj=(a&b)^(a&c)^(b&c),t2=(S0+mj)>>>0;
+      hh=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}
+    h=[(h[0]+a)>>>0,(h[1]+b)>>>0,(h[2]+c)>>>0,(h[3]+d)>>>0,(h[4]+e)>>>0,(h[5]+f)>>>0,(h[6]+g)>>>0,(h[7]+hh)>>>0];
+  }
+  return h.map(x=>hex(x,8).toLowerCase()).join('');
+}
+const bootHash=img=>sha256hex(img.subarray(0,L.STAGE[1]));
+const u32le=(b,o)=>(b[o]|(b[o+1]<<8)|(b[o+2]<<16)|(b[o+3]<<24))>>>0;
+function validate(img,allowLayout){ /* mpk4_layout.validate */
+  const errs=[];
+  if(img.length!==L.IMG_SIZE)return['obraz musi mieć dokładnie '+L.IMG_SIZE+' bajtów, ma '+img.length];
+  if(!(bootHash(img) in L.KNOWN_STOCK_BOOT))errs.push('0x0000–0xBFFF nie jest oryginalnym bootloaderem Akai + kopią staged (sha256 się nie zgadza)');
+  let stagedDiff=false;for(let i=0;i<L.BOOT[1];i++)if(img[i]!==img[L.STAGE[0]+i]){stagedDiff=true;break;}
+  if(stagedDiff)errs.push('slot staged 0x6000–0xBFFF różni się od bootloadera: stockowa aplikacja skopiowałaby go na bootloader (brick)');
+  if(!(img[L.VIDPID]===0x09&&img[L.VIDPID+1]===0xE8&&img[L.VIDPID+2]===0x00&&img[L.VIDPID+3]===0x5D))
+    errs.push('trailer VID/PID to '+[...img.subarray(L.VIDPID,L.VIDPID+4)].map(x=>hex(x)).join('')+', oczekiwano 09E8005D');
+  if(img[L.VERSION[0]]===0xFF||img[L.VERSION[1]]===0xFF)errs.push('bajty wersji 0x3FFF6/7 to 0xFF (odczyt C4 by się nie powiódł)');
+  if(img[L.APP_VALID[0]]===0xFF||img[L.APP_VALID[1]]===0xFF)errs.push('bajty app-valid 0x38FFE/0x38FFF to 0xFF: bootloader nigdy nie uruchomi aplikacji');
+  if(allowLayout!==null&&allowLayout!==undefined&&img[L.LAYOUT_BYTE]!==allowLayout)
+    errs.push('bajt layoutu 0x'+hex(img[L.LAYOUT_BYTE])+' != 0x'+hex(allowLayout)+': ustawienia urządzenia 0x3F82C–0x3FFEF zostałyby zastąpione domyślnymi z obrazu');
+  const sp=u32le(img,L.APP),rv=u32le(img,L.APP+4);
+  if(!(L.SRAM[0]<sp&&sp<=L.SRAM[1]&&sp%8===0))errs.push('początkowy SP aplikacji 0x'+hex(sp,8)+' poza SRAM');
+  if(!((rv&1)&&L.BASE+L.APP+0x40<=(rv&~1)&&(rv&~1)<L.BASE+L.APP_VALID[0]))errs.push('wektor resetu aplikacji 0x'+hex(rv,8)+' nie jest adresem Thumb w regionie aplikacji');
+  if(((img[L.CHECKSUM]<<8)|img[L.CHECKSUM+1])!==sum16(img.subarray(0,L.CHECKSUM)))errs.push('suma kontrolna trailera (BE sum16 z 0x00000–0x3FFFD) się nie zgadza');
+  return errs;
+}
+function stockErrors(img){ /* mpk4_layout.stock_errors */
+  if(img.length!==L.IMG_SIZE)return['obraz stock musi mieć dokładnie '+L.IMG_SIZE+' bajtów, ma '+img.length];
+  const errs=[];
+  if(!(sha256hex(img) in L.KNOWN_STOCK_IMAGE))errs.push('sha256 nie jest przypiętym oryginalnym obrazem stock Akai v1.41');
+  if(!(bootHash(img) in L.KNOWN_STOCK_BOOT))errs.push('bootloader + kopia staged nie są znanym oryginalnym');
+  return errs.concat(validate(img,null));
+}
+function isAppPackage(d){if(d.length<=L.PKG_FOOTER)return false;const o=d.length-L.PKG_FOOTER;
+  return L.PKG_MAGIC.every((v,i)=>d[o+i]===v);}
+function unpackApp(d){ /* mpk4_layout.unpack_app; rzuca Error z powodem */
+  if(!isAppPackage(d))throw new Error('to nie jest pakiet aplikacji Open MPK4 (brak magic w stopce)');
+  const o=d.length-L.PKG_FOOTER, fmt=d[o+12], vmaj=d[o+13], vmin=d[o+14];
+  const n=u32le(d,o+16), lo=u32le(d,o+20), hi=u32le(d,o+24);
+  if(fmt!==L.PKG_FORMAT)throw new Error('format pakietu '+fmt+' nieobsługiwany (ta strona czyta '+L.PKG_FORMAT+')');
+  const app=d.subarray(0,d.length-L.PKG_FOOTER);
+  if(app.length!==n)throw new Error('pakiet ucięty albo dopełniony: '+app.length+' bajtów aplikacji, stopka mówi '+n);
+  const digest=[...d.subarray(o+28,o+60)].map(x=>hex(x).toLowerCase()).join('');
+  if(sha256hex(app)!==digest)throw new Error('pakiet uszkodzony: sha256 aplikacji się nie zgadza');
+  return{app:new Uint8Array(app),version:[vmaj,vmin],storage:[lo,hi]};
+}
+function storageErrors(lo,hi,appEnd){ /* mpk4_layout.storage_errors */
+  const errs=[],ov=(a,b)=>lo<b&&a<hi;
+  if(lo%L.SECTOR||hi%L.SECTOR)errs.push('storage 0x'+hex(lo,5)+'–0x'+hex(hi,5)+' nie jest w całych sektorach 0x800');
+  if(hi<=lo)errs.push('storage jest pusty');
+  if(lo<L.ERASE[0]||hi>L.ERASE[1])errs.push('storage poza zakresem kasowanym przy każdej aktualizacji');
+  if(ov(L.BOOT[0],L.STAGE[1]))errs.push('storage nachodzi na bootloader albo jego kopię staged');
+  const avs=[L.APP_VALID[0]&~(L.SECTOR-1),(L.APP_VALID[1]|(L.SECTOR-1))+1];
+  if(ov(avs[0],avs[1]))errs.push('storage nachodzi na sektor z bajtami app-valid');
+  if(ov(L.PROTECTED[0],L.IMG_SIZE))errs.push('storage nachodzi na kopię ustawień / stronę ustawień');
+  if(ov(L.APP,appEnd))errs.push('storage nachodzi na aplikację');
+  return errs;
+}
+function buildImage(stock,app,version,storage){ /* mkimage.build bez --data */
+  let errs=validate(stock,null); if(errs.length)throw new Error('obraz stock odrzucony: '+errs.join('; '));
+  let appMax=(L.APP_VALID[0]&~(L.PKT-1))-L.APP;
+  if(storage){errs=storageErrors(storage[0],storage[1],L.APP+app.length);
+    if(errs.length)throw new Error('region storage odrzucony: '+errs.join('; '));
+    if(storage[0]>L.APP)appMax=Math.min(appMax,storage[0]-L.APP);}
+  if(app.length>appMax)throw new Error('aplikacja za duża: '+app.length+' > '+appMax);
+  const sp=u32le(app,0),rv=u32le(app,4);
+  if(!(L.SRAM[0]<sp&&sp<=L.SRAM[1]&&(rv&1)&&L.BASE+L.APP<(rv&~1)&&(rv&~1)<L.BASE+L.APP+app.length))
+    throw new Error('tablica wektorów aplikacji wygląda źle: sp=0x'+hex(sp,8)+' reset=0x'+hex(rv,8));
+  const img=new Uint8Array(L.IMG_SIZE).fill(0xFF);
+  img.set(stock.subarray(0,L.STAGE[1]),0);
+  img.set(app,L.APP);
+  const mk=L.APP_VALID[0]&~(L.PKT-1); img.set(stock.subarray(mk,mk+L.PKT),mk);
+  img.set(stock.subarray(L.PROTECTED[0]),L.PROTECTED[0]);
+  img[L.VERSION[0]]=version[0]; img[L.VERSION[1]]=version[1];
+  const cs=sum16(img.subarray(0,L.CHECKSUM)); img[L.CHECKSUM]=cs>>8; img[L.CHECKSUM+1]=cs&0xFF;
+  errs=validate(img,stock[L.LAYOUT_BYTE]);
+  if(errs.length)throw new Error('zbudowany obraz nie przeszedł bramek bezpieczeństwa: '+errs.join('; '));
+  return img;
+}
+function flashPlan(img){ /* mpk4_layout.flash_plan */
+  const marker=L.APP_VALID[0]&~(L.PKT-1),body=[];
+  for(let o=L.ERASE[0];o<L.ERASE[1];o+=L.PKT){
+    if(o===marker)continue;
+    let allFF=true;for(let i=0;i<L.PKT;i++)if(img[o+i]!==0xFF){allFF=false;break;}
+    if(!allFF)body.push(o);
+  }
+  const tail=[];for(let o=L.LAST_PAGE;o<L.IMG_SIZE;o+=L.PKT)if(o!==L.TAIL_PKT)tail.push(o);
+  tail.push(L.TAIL_PKT);
+  return body.concat(tail,[marker]);
+}
+function describePlan(img){ /* mpk4_flash.describe_plan */
+  const plan=flashPlan(img),body=plan.filter(o=>o<L.LAST_PAGE);
+  return plan.length+' pakietów: '+(body.length-1)+' programowanych bezpośrednio (0x'+hex(Math.min(...body),5)+'–0x'+hex(Math.max(...body),5)+
+    ', pakiety 0xFF pomijane), '+plan.filter(o=>o>=L.LAST_PAGE).length+' na stronę staged (commit przy 0x'+hex(L.TAIL_PKT,5)+
+    '), pakiet app-valid 0x'+hex(plan[plan.length-1],5)+' na końcu';
+}
+function command(c){const p=new Uint8Array(32);p[0]=0x55;p[1]=0x4F;p[2]=c;return p;}
+function c2Packet(off,data){ /* mpk4_layout.c2_packet */
+  const p=new Uint8Array(32);p[0]=0x55;p[1]=0x4F;p[2]=0xC2;
+  p[3]=(off>>>24)&0xFF;p[4]=(off>>>16)&0xFF;p[5]=(off>>>8)&0xFF;p[6]=off&0xFF;
+  p[8]=(off>>4)&0x3F;p.set(data,9);
+  const cs=sum16(data);p[30]=cs>>8;p[31]=cs&0xFF;return p;
+}
+/* Transport: {xfer(pkt, timeoutMs) -> Promise<Uint8Array(32)>} — stop-and-wait jak Dev.xfer w mpk4_flash.py */
+async function probe(t){
+  const r=await t.xfer(command(0xC4),2000);
+  if(r[2]===0xE4)return{mode:'app',version:null};
+  if(r[2]===0xF4)return{mode:'bootloader',version:verStr([r[3],r[4]])};
+  return{mode:'unknown',version:[...r].map(x=>hex(x)).join('')};
+}
+async function flashSequence(t,img,opts){
+  const log=(opts&&opts.log)||(()=>{}),onProg=(opts&&opts.onProgress)||(()=>{}),aborted=(opts&&opts.shouldAbort)||(()=>false);
+  let p=await probe(t);
+  if(p.mode!=='bootloader')throw new Error('urządzenie nie jest w trybie aktualizacji (tryb: '+p.mode+'). Odłącz USB, przytrzymaj SHIFT + UNDO, podłącz ponownie i połącz się jeszcze raz.');
+  log('bootloader gotowy (zainstalowane firmware v'+p.version+')');
+  const t0=Date.now();
+  log('kasowanie 0x06000–0x3EFFF (C1)…');
+  let r=await t.xfer(command(0xC1),30000);
+  if(r[2]!==0xF1)throw new Error('kasowanie nie powiodło się: '+[...r.subarray(0,4)].map(x=>hex(x)).join(' '));
+  log('skasowano w '+((Date.now()-t0)/1000).toFixed(1)+' s');
+  const plan=flashPlan(img);
+  for(let i=0;i<plan.length;i++){
+    if(aborted())throw new Error('ABORT: zapis przerwany przez użytkownika przy pakiecie '+i+'/'+plan.length+
+      '. Bajtów app-valid jeszcze nie zapisano, więc klawiatura zostaje w trybie aktualizacji: wgraj obraz od nowa (recovery SHIFT+UNDO).');
+    const off=plan[i];
+    r=await t.xfer(c2Packet(off,img.subarray(off,off+L.PKT)),2000);
+    if(r[2]!==0xF2)throw new Error('zapis nie powiódł się przy 0x'+hex(off,5)+': '+[...r.subarray(0,4)].map(x=>hex(x)).join(' ')+
+      '. Bajtów app-valid jeszcze nie zapisano, więc klawiatura zostaje w trybie aktualizacji: wgraj obraz od nowa.');
+    if(i%64===0||i===plan.length-1)onProg(i+1,plan.length,off);
+  }
+  p=await probe(t);
+  const want=verStr([img[L.VERSION[0]],img[L.VERSION[1]]]);
+  if(p.version!==want)throw new Error('odczyt wersji się nie zgadza: urządzenie mówi '+p.version+', obraz ma '+want+'. Nie wysłano C3 — klawiatura zostaje w trybie aktualizacji, wgraj obraz od nowa.');
+  r=await t.xfer(command(0xC3),2000);
+  if(r[2]!==0xF3)throw new Error('zakończenie (C3) nie powiodło się: '+[...r.subarray(0,4)].map(x=>hex(x)).join(' '));
+  log('gotowe w '+((Date.now()-t0)/1000).toFixed(1)+' s — bootloader uruchamia v'+want);
+  return{version:want,packets:plan.length};
+}
+/* Symulator bootloadera do próby bez sprzętu (te same odpowiedzi F1/F2/F3/F4) */
+function simTransport(installedVersion){
+  let ver=installedVersion||[0x01,0x41],lastPage=null;
+  return{sim:true,async xfer(pkt){
+    await new Promise(r=>setTimeout(r,pkt[2]===0xC1?400:0));
+    const r=new Uint8Array(32);r[0]=0x55;r[1]=0x49;
+    if(pkt[2]===0xC4){r[2]=0xF4;r[3]=ver[0];r[4]=ver[1];r[31]=0x02;}
+    else if(pkt[2]===0xC1)r[2]=0xF1;
+    else if(pkt[2]===0xC2){const off=(pkt[3]<<24)|(pkt[4]<<16)|(pkt[5]<<8)|pkt[6];
+      if(off>=L.IMG_SIZE||sum16(pkt.subarray(9,25))!==((pkt[30]<<8)|pkt[31]))r[2]=0xE2;
+      else{r[2]=0xF2;if(off===L.TAIL_PKT){ver=[pkt[9+6],pkt[9+7]];}}}
+    else if(pkt[2]===0xC3)r[2]=0xF3;
+    else throw new Error('symulator: nieznana komenda 0x'+hex(pkt[2]));
+    return r;
+  }};
+}
+if(typeof module!=='undefined'&&module.exports)module.exports={L,hex,verStr,sum16,sha256hex,validate,stockErrors,isAppPackage,unpackApp,storageErrors,buildImage,flashPlan,describePlan,command,c2Packet,probe,flashSequence,simTransport};
+</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const logEl=$('log');
+function log(msg){logEl.textContent+=msg+'\n';logEl.scrollTop=logEl.scrollHeight;}
+let fw=null;        /* {name, bytes} */
+let stock=null;     /* {name, bytes} zweryfikowany */
+let image=null;     /* {bytes, version, sha, kind, planText} po dry-runie OK */
+let transport=null; /* WebHID albo symulator */
+let devMode=null;   /* 'bootloader' | 'app' | 'unknown' | null */
+let flashing=false, abortFlag=false;
+
+if(!('hid' in navigator)){$('support').textContent='⚠ Ta przeglądarka nie ma WebHID — flashowanie zadziała tylko w Chrome/Edge na komputerze. Dry-run i symulator działają wszędzie.';$('connectBtn').disabled=true;}
+if(!('requestMIDIAccess' in navigator)){$('sysexBtn').disabled=true;$('sysexBtn').textContent='Wejdź w tryb aktualizacji przez MIDI (niedostępne w tej przeglądarce)';}
+
+async function readFile(input){const f=input.files[0];if(!f)return null;
+  return{name:f.name,bytes:new Uint8Array(await f.arrayBuffer())};}
+
+function refreshFlashBtn(){
+  const ok=image&&transport&&devMode==='bootloader'&&$('ackBox').checked&&$('ackText').value.trim().toUpperCase()==='TAK'&&!flashing;
+  $('flashBtn').disabled=!ok;
+  $('flashBtn').textContent=image?('FLASHUJ wersję '+image.version+(transport&&transport.sim?' (SYMULACJA — bez USB)':'')):'FLASHUJ';
+}
+$('ackBox').addEventListener('change',refreshFlashBtn);
+$('ackText').addEventListener('input',refreshFlashBtn);
+
+function dryRun(){
+  image=null;$('dryRun').innerHTML='';refreshFlashBtn();
+  if(!fw&&!stock)return;
+  const lines=[];const li=(ok,txt)=>lines.push('<li class="'+(ok?'ok':'err')+'">'+(ok?'✓':'✗')+' '+txt+'</li>');
+  const warn=txt=>lines.push('<li class="warn">⚠ '+txt+'</li>');
+  try{
+    let img=null,kind='';
+    if(fw&&isAppPackage(fw.bytes)){
+      const pkg=unpackApp(fw.bytes);
+      li(true,'pakiet aplikacji Open MPK4: '+fw.name+' ('+fw.bytes.length+' B), wersja '+verStr(pkg.version)+
+        ', storage 0x'+hex(pkg.storage[0],5)+'–0x'+hex(pkg.storage[1],5)+', sha256 pliku '+sha256hex(fw.bytes));
+      if(!stock){li(false,'brak obrazu stock — wskaż MPKminiIV_v1.41_stock.bin powyżej (pełny obraz składa się z niego lokalnie)');
+        $('dryRun').innerHTML='<h3>Dry-run: NIE GOTOWY</h3><ul class="gates">'+lines.join('')+'</ul>';return;}
+      img=buildImage(stock.bytes,pkg.app,pkg.version,pkg.storage);
+      kind='pakiet aplikacji złożony ze stockiem '+stock.name;
+      li(true,'pełny obraz złożony w pamięci (bootloader/staged/app-valid/ustawienia ze stocka, storage wymazany 0xFF)');
+    }else if(fw){
+      img=fw.bytes;kind=(sha256hex(img)in L.KNOWN_STOCK_IMAGE)?'oryginalny obraz stock Akai (powrót do stock)':'pełny obraz 256 KiB';
+      li(true,'plik: '+fw.name+' ('+fw.bytes.length+' B), sha256 '+sha256hex(img));
+      if(!stock)warn('nie wskazano stocka: bajt layoutu ustawień nie zostanie porównany ze stockiem (ustawienia urządzenia mogą zostać zastąpione domyślnymi z obrazu, jeśli layout się różni)');
+    }else return;
+    const errs=validate(img,stock?stock.bytes[L.LAYOUT_BYTE]:null);
+    if(errs.length){errs.forEach(e=>li(false,e));
+      $('dryRun').innerHTML='<h3 class="err">Dry-run: ODRZUCONY — tego obrazu nie wolno flashować</h3><ul class="gates">'+lines.join('')+'</ul>';
+      log('dry-run ODRZUCONY: '+errs.join('; '));return;}
+    const version=verStr([img[L.VERSION[0]],img[L.VERSION[1]]]);
+    const boot=L.KNOWN_STOCK_BOOT[bootHash(img)];
+    li(true,'wszystkie bramki bezpieczeństwa OK (jak mpk4_layout.validate): bootloader Akai '+boot+', staged == bootloader, VID/PID, wersja, app-valid, wektory, suma kontrolna'+(stock?', layout == stock':''));
+    image={bytes:img,version,sha:sha256hex(img),kind};
+    $('dryRun').innerHTML='<h3 class="ok">Dry-run: image OK — nic jeszcze nie wysłano do urządzenia</h3><ul class="gates">'+lines.join('')+'</ul>'+
+      '<p>Obraz: <b>'+kind+'</b>, wersja <b>'+version+'</b>, bootloader '+boot+'<br>sha256 obrazu: <code>'+image.sha+'</code><br>'+
+      'Plan: C1 kasowanie 0x06000–0x3EFFF; '+describePlan(img)+'; C4 weryfikacja wersji; C3 zakończenie.</p>';
+    log('dry-run OK: '+kind+', wersja '+version+', sha256 '+image.sha.slice(0,16)+'…');
+  }catch(e){
+    li(false,e.message);
+    $('dryRun').innerHTML='<h3 class="err">Dry-run: ODRZUCONY</h3><ul class="gates">'+lines.join('')+'</ul>';
+    log('dry-run ODRZUCONY: '+e.message);
+  }
+  refreshFlashBtn();
+}
+
+$('fwFile').addEventListener('change',async e=>{fw=await readFile(e.target);log(fw?('wybrano firmware: '+fw.name+' ('+fw.bytes.length+' B)'):'brak pliku firmware');dryRun();});
+$('stockFile').addEventListener('change',async e=>{
+  const f=await readFile(e.target);stock=null;$('useStockBtn').disabled=true;
+  if(f){const errs=stockErrors(f.bytes);
+    if(errs.length){log('stock ODRZUCONY ('+f.name+'): '+errs.join('; '));alert('To nie jest oryginalny obraz stock Akai v1.41:\n'+errs.join('\n'));}
+    else{stock=f;$('useStockBtn').disabled=false;log('stock OK: '+f.name+' (v1.41, sha256 zweryfikowany)');}}
+  dryRun();
+});
+$('useStockBtn').addEventListener('click',()=>{if(!stock)return;
+  fw={name:stock.name+' (powrót do stock)',bytes:stock.bytes};log('obraz docelowy: stock Akai — powrót do oryginalnego firmware');dryRun();});
+
+/* --- WebHID transport: raporty 32 B, bez report ID (sendReport(0, …)), stop-and-wait --- */
+function hidTransport(device){
+  let pending=null;const queue=[];
+  device.addEventListener('inputreport',e=>{
+    const data=new Uint8Array(e.data.buffer,e.data.byteOffset,e.data.byteLength);
+    if(pending){const p=pending;pending=null;clearTimeout(p.timer);p.resolve(data);}
+    else queue.push(data);
+  });
+  return{sim:false,device,async xfer(pkt,timeoutMs){
+    queue.length=0; /* drain jak w mpk4_flash.py */
+    const reply=new Promise((resolve,reject)=>{
+      pending={resolve,timer:setTimeout(()=>{pending=null;reject(new Error('brak odpowiedzi urządzenia w '+(timeoutMs/1000)+' s'));},timeoutMs)};
+    });
+    try{await device.sendReport(0,pkt);}catch(e){if(pending){clearTimeout(pending.timer);pending=null;}throw e;}
+    const r=await reply;
+    if(r.length<3)throw new Error('za krótka odpowiedź urządzenia ('+r.length+' B)');
+    if(r[0]!==0x55||r[1]!==0x49)throw new Error('nieoczekiwana odpowiedź: '+[...r.subarray(0,8)].map(x=>hex(x)).join(' '));
+    return r;
+  }};
+}
+async function setTransport(t,label){
+  transport=t;devMode=null;
+  try{
+    const p=await probe(t);devMode=p.mode;
+    $('devState').textContent=label+': tryb '+(p.mode==='bootloader'?('aktualizacji (bootloader), zainstalowane v'+p.version):
+      p.mode==='app'?'aplikacji — wejdź w tryb aktualizacji (SHIFT+UNDO przy podłączaniu albo SysEx) i połącz jeszcze raz':'nieznany ('+p.version+')');
+    log('połączono ('+label+'), C4: tryb '+p.mode+(p.version?', wersja '+p.version:''));
+  }catch(e){$('devState').textContent=label+': błąd C4';log('błąd probe C4: '+e.message);}
+  refreshFlashBtn();
+}
+$('connectBtn').addEventListener('click',async()=>{
+  try{
+    const devices=await navigator.hid.requestDevice({filters:[{vendorId:L.VID,productId:L.PID,usagePage:0xFFA0}]});
+    if(!devices.length){log('nie wybrano urządzenia');return;}
+    if(devices.length>1){log('ODMOWA: wybrano więcej niż jedno urządzenie');return;}
+    const d=devices[0];
+    if(d.vendorId!==L.VID||d.productId!==L.PID){log('ODMOWA: to nie jest MPK mini IV (VID/PID '+hex(d.vendorId,4)+':'+hex(d.productId,4)+')');return;}
+    const col=(d.collections||[]).find(c=>c.usagePage===0xFFA0);
+    if(!col){log('ODMOWA: brak interfejsu HID producenta (usage page 0xFFA0)');return;}
+    const reportIds=[...(col.inputReports||[]),...(col.outputReports||[])].map(r=>r.reportId);
+    if(reportIds.length&&reportIds.some(id=>id!==0)){log('ODMOWA: nieoczekiwane report ID ('+reportIds.join(',')+'), bootloader używa raportów bez ID');return;}
+    if(!d.opened)await d.open();
+    d.addEventListener('disconnect',()=>{if(transport&&transport.device===d&&!flashing){
+      transport=null;devMode=null;$('devState').textContent='rozłączone';log('urządzenie rozłączone');refreshFlashBtn();}});
+    $('simState').textContent='wyłączony';
+    await setTransport(hidTransport(d),'WebHID '+(d.productName||'MPK mini IV'));
+  }catch(e){log('połączenie WebHID nie powiodło się: '+e.message);}
+});
+$('simBtn').addEventListener('click',async()=>{
+  $('simState').textContent='WŁĄCZONY (bez USB)';
+  await setTransport(simTransport(),'SYMULATOR');
+});
+$('sysexBtn').addEventListener('click',async()=>{
+  try{
+    const access=await navigator.requestMIDIAccess({sysex:true});
+    const outs=[...access.outputs.values()];
+    const unit=outs.filter(o=>L.PRODUCT_NAMES.some(n=>(o.name||'').includes(n)));
+    const main=unit.filter(o=>(o.name||'').includes('MIDI Port'));
+    const pick=main.length?main:unit;
+    if(pick.length!==1){log('ODMOWA SysEx: potrzeba dokładnie jednego portu MIDI MPK mini IV / OPEN MPK4, znaleziono: '+
+      (outs.map(o=>o.name).join(', ')||'brak'));return;}
+    pick[0].send(L.SYSEX_ENTER_UPDATE);
+    log('wysłano SysEx wejścia w tryb aktualizacji do: '+pick[0].name+'. Klawiatura resetuje się do bootloadera (ekran „Upgrade”) — kliknij „Połącz z MPK mini IV…” jeszcze raz (macOS: Allow).');
+    transport=null;devMode=null;$('devState').textContent='reset do bootloadera… połącz jeszcze raz';refreshFlashBtn();
+  }catch(e){log('SysEx nie powiódł się: '+e.message+' — użyj SHIFT+UNDO przy podłączaniu USB.');}
+});
+
+$('abortBtn').addEventListener('click',()=>{abortFlag=true;log('przerwanie zgłoszone — zapis zatrzyma się przed następnym pakietem');});
+$('flashBtn').addEventListener('click',async()=>{
+  if(!image||!transport||flashing)return;
+  if(!confirm('Na pewno flashować wersję '+image.version+' ('+image.kind+')?\nsha256: '+image.sha+
+    (transport.sim?'\n\nSYMULACJA: nic nie trafi do prawdziwej klawiatury.':'\n\nTo kasuje i zapisuje pamięć flash klawiatury. Nie odłączaj USB.')))return;
+  flashing=true;abortFlag=false;$('abortBtn').disabled=false;refreshFlashBtn();
+  $('prog').value=0;$('progLabel').textContent='start…';
+  try{
+    const res=await flashSequence(transport,image.bytes,{
+      log,shouldAbort:()=>abortFlag,
+      onProgress:(i,n,off)=>{const pct=Math.floor(100*i/n);$('prog').value=pct;
+        $('progLabel').textContent='zapis '+pct+'% ('+i+'/'+n+' pakietów, offset 0x'+hex(off,5)+')';}});
+    $('prog').value=100;$('progLabel').textContent='gotowe: wersja '+res.version+', '+res.packets+' pakietów';
+    log('✓ flashowanie zakończone, wersja '+res.version+(transport.sim?' (symulacja)':'. Klawiatura uruchamia nowe firmware; jeśli nie wstaje, recovery SHIFT+UNDO i wgraj jeszcze raz.'));
+    devMode=null;$('devState').textContent='po zapisie — urządzenie restartuje się do aplikacji; połącz ponownie, aby sprawdzić';
+    $('ackText').value='';$('ackBox').checked=false;
+  }catch(e){
+    $('progLabel').textContent='błąd — patrz log';
+    log('✗ '+e.message);
+  }finally{flashing=false;$('abortBtn').disabled=true;refreshFlashBtn();}
+});
+log('gotowy. Krok 1: wskaż plik .bin (dry-run wykona się sam, lokalnie, bez USB).');
+</script>
+</body>
+</html>
